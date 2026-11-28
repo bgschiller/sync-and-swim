@@ -26,6 +26,8 @@ Each folder can be individually shuffled or sorted by name. The headphones also 
 
 You can optionally have the app delete the files from the destination before copying the new ones over. The default is to leave existing files in place, adding the new ones after any that were already there.
 
+During transfer, characters that the headphones' FAT filesystem cannot accept (such as `:` in audiobook titles) are replaced with `_` in copied file and folder names. Trailing spaces and dots are removed, and reserved device names are prefixed with `_`. Source files are unchanged. If two selected files would have the same destination name, the transfer stops before copying or deleting anything so you can rename them first.
+
 ### Cut audio files
 
 ![Split audio screen](./images/split-audio.png)
