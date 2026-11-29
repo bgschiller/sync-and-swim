@@ -8,6 +8,7 @@ use tauri::Emitter;
 use tauri_plugin_shell::ShellExt;
 mod audio_segment;
 mod find_ffmpeg;
+mod transfer_paths;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AudioFile {
@@ -290,6 +291,11 @@ async fn copy_files(
     window: tauri::Window,
 ) -> Result<(), String> {
     let dest_dir = PathBuf::from(dest_path);
+    let names: Vec<_> = files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.name.as_str()))
+        .collect();
+    let destinations = transfer_paths::destination_paths(&names)?;
 
     // Delete existing audio files if mode is "replace"
     if mode == "replace" {
@@ -312,7 +318,7 @@ async fn copy_files(
 
     let total = files.len();
 
-    for (index, file) in files.into_iter().enumerate() {
+    for (index, (file, relative_dest)) in files.into_iter().zip(destinations).enumerate() {
         // Emit progress start
         window
             .emit(
@@ -328,15 +334,10 @@ async fn copy_files(
 
         // Perform the blocking copy
         let src_path = PathBuf::from(&file.path);
-        let mut dest_file = dest_dir.clone();
-
-        // Create subdirectory if relative_path is not empty
-        if !file.relative_path.is_empty() {
-            dest_file = dest_file.join(&file.relative_path);
-            fs::create_dir_all(&dest_file).map_err(|e| e.to_string())?;
+        let dest_file = dest_dir.join(relative_dest);
+        if let Some(parent) = dest_file.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-
-        dest_file = dest_file.join(&file.name);
         fs::copy(&src_path, &dest_file)
             .map_err(|e| format!("Failed to copy {}: {}", file.name, e))?;
 
