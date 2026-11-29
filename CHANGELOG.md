@@ -1,11 +1,13 @@
 # Sync + Swim Changelog
 
-## Unreleased
+## 0.0.6
 
 - Fix "Delete existing files first" failing with "Operation not permitted" on removable volumes. It now deletes only the existing audio files (matching the "N files will be removed" count) instead of removing the whole directory, which could not always delete macOS metadata such as .DS_Store, .Spotlight-V100, .fseventsd, and .Trashes.
 - Skip hidden files and directories (such as .Spotlight-V100, .fseventsd, and .Trashes) when listing audio files. These root-owned system directories are unreadable, which previously made the destination file count report "0 files will be removed" even when the volume held many audio files.
 - Fix splitting audio files that are shorter than one chunk (they previously failed with an ffmpeg "Empty time specification in times list" error)
 - Only list audio files, skipping non-audio files such as Libby's manifest.json
+- Sanitize file and folder names for the headphones' FAT filesystem during transfer: replace characters FAT cannot accept (such as `:` in audiobook titles) with `_`, strip trailing spaces and dots, and prefix reserved device names with `_`. If two files would collide after sanitizing, the transfer stops before copying or deleting anything.
+  Thanks to [cozened](https://github.com/cozened) for this fix!
 
 ## 0.0.5
 
