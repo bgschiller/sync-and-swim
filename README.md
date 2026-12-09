@@ -4,7 +4,44 @@ An app for loading Shokz OpenSwim headphones with music and audiobooks.
 
 ## How to install
 
-Download the latest release from the [releases page](https://github.com/bgschiller/sync-and-swim/releases). There are installers for Mac, Windows, and Linux.
+Download the latest release from the [releases page](https://github.com/bgschiller/sync-and-swim/releases). There are installers for Mac, Windows, and Linux. **Pick the file that matches your computer's processor** — downloading the wrong one is the most common cause of install problems.
+
+### macOS
+
+Most newer Macs (M1 and later) use Apple silicon, also called **arm64**. Older Intel-based Macs use **x64**.
+
+| Your Mac | Download this file |
+| --- | --- |
+| Apple silicon (M1/M2/M3/M4 or later) | `Sync.+.Swim_<version>_aarch64.dmg` |
+| Intel | `Sync.+.Swim_<version>_x64.dmg` |
+
+Not sure which you have? Click the Apple menu  → **About This Mac**. If the line under the macOS name says **Chip: Apple M…**, download the `aarch64` file. If it says **Processor: Intel**, download the `x64` file.
+
+To install:
+
+1. Open the `.dmg` you downloaded.
+2. Drag **Sync + Swim** into the **Applications** folder.
+3. Right-click (or Control-click) **Sync + Swim** in Applications and choose **Open**, then **Open** again. (This one-time step is only needed the first time, because the app isn't code-signed.)
+
+### Windows
+
+Download `Sync.+.Swim_<version>_x64-setup.exe` (or the `.msi`) and run it.
+
+### Linux
+
+| Distro | Download this file |
+| --- | --- |
+| Debian / Ubuntu | `Sync.+.Swim_<version>_amd64.deb` |
+| Fedora / RHEL | `Sync.+.Swim-<version>-1.x86_64.rpm` |
+| Any (portable) | `Sync.+.Swim_<version>_amd64.AppImage` |
+
+### Troubleshooting
+
+**macOS asks me to install Rosetta.** You downloaded the Intel (`x64`) build on an Apple silicon Mac. Download the `aarch64` build instead (see the table above) — it runs natively and doesn't need Rosetta. Delete the old "Sync + Swim" app from Applications first, then install the new one.
+
+**macOS says "Sync + Swim" is damaged or can't be opened.** This appears because the app isn't code-signed. Right-click (or Control-click) the app and choose **Open**, then **Open** again.
+
+**"This item is on the disk image…"** That's just macOS telling you the app is still on the `.dmg`. Drag the app into the Applications folder and launch it from there, rather than opening it directly from the mounted disk image.
 
 ## How to use the app
 
