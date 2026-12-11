@@ -22,6 +22,12 @@ interface CopyProgress {
 }
 
 function FileTransfer() {
+  const [splitDuringTransfer, setSplitDuringTransfer] = useState(false);
+  const [chunkMinutes, setChunkMinutes] = useState(5);
+  const [cutAtSilence, setCutAtSilence] = useState(true);
+  const [keepChunks, setKeepChunks] = useState(false);
+  const [savePath, setSavePath] = useState("");
+  const [stage, setStage] = useState("Copying");
   const [sourceDir, setSourceDir] = useState<string>("");
   const [destDir, setDestDir] = useState<string>("");
   const [files, setFiles] = useState<AudioFile[]>([]);
@@ -31,25 +37,38 @@ function FileTransfer() {
   const [progress, setProgress] = useState<number>(0);
   const [isTransferring, setIsTransferring] = useState(false);
   const [transferMode, setTransferMode] = useState<"append" | "replace">(
-    "append"
+    "append",
   );
   const [existingFileCount, setExistingFileCount] = useState<number>(0);
 
   useEffect(() => {
-    const setupListener = async () => {
-      await listen<CopyProgress>("copy-progress", (event) => {
-        const { file_name, index, total } = event.payload;
-        setCurrentFile(file_name);
-        setProgress(Math.round(((index + 1) * 100) / total));
-      });
-    };
-
-    setupListener();
-
-    return () => {
-      listen<CopyProgress>("copy-progress", () => {}).then((unlisten) =>
-        unlisten()
+    const copy = listen<CopyProgress>("copy-progress", ({ payload }) => {
+      setStage("Copying");
+      setCurrentFile(payload.file_name);
+      setProgress(
+        Math.round(
+          ((payload.index + (payload.completed ? 1 : 0)) * 100) / payload.total,
+        ),
       );
+    });
+    const segment = listen<{
+      file_name: string;
+      progress: number;
+      index: number;
+      total: number;
+    }>("segment-progress", ({ payload }) => {
+      setStage("Preparing chunks");
+      setCurrentFile(payload.file_name);
+      setProgress(
+        Math.round(
+          ((payload.index + Math.min(100, payload.progress) / 100) * 100) /
+            payload.total,
+        ),
+      );
+    });
+    return () => {
+      copy.then((fn) => fn());
+      segment.then((fn) => fn());
     };
   }, []);
 
@@ -63,7 +82,7 @@ function FileTransfer() {
           acc[dir].push(file);
           return acc;
         },
-        {}
+        {},
       );
 
       if (filesByDir[dirPath]) {
@@ -97,13 +116,34 @@ function FileTransfer() {
       return;
     }
     try {
+      if (splitDuringTransfer && keepChunks && !savePath) {
+        alert("Choose where to save the split files");
+        return;
+      }
+      if (splitDuringTransfer && !(await invoke<boolean>("check_ffmpeg"))) {
+        alert("Install ffmpeg to split audio during transfer");
+        return;
+      }
+      setStage(splitDuringTransfer ? "Preparing chunks" : "Copying");
+      setProgress(0);
       setIsTransferring(true);
-      await invoke("copy_files", {
+      const saved = await invoke<string | null>("copy_files", {
         files,
         destPath: destDir,
         mode: transferMode,
+        splitOptions: splitDuringTransfer
+          ? {
+              minutes: chunkMinutes,
+              cut_at_silence: cutAtSilence,
+              save_path: keepChunks ? savePath : null,
+            }
+          : null,
       });
-      alert("Files transferred successfully!");
+      alert(
+        saved
+          ? `Files transferred successfully! Split files saved in:\n${saved}`
+          : "Files transferred successfully!",
+      );
     } catch (error) {
       alert(`Transfer failed: ${error}`);
     } finally {
@@ -142,92 +182,168 @@ function FileTransfer() {
           </p>
         </div>
         <div className="column">
-          <ol className="controls">
-            <li>
-              Choose a folder on your computer with the audio files you want to
-              transfer.
-              <div className="controls-file-choice">
-                <FileChoice
-                  label="Source Folder"
-                  value={sourceDir}
-                  onChange={async (path) => {
-                    setSourceDir(path);
-                    const audioFiles = await invoke<AudioFile[]>(
-                      "list_audio_files",
-                      {
-                        path,
-                      }
-                    );
-                    setFiles(audioFiles);
-                  }}
-                  storageKey="filetransfer_source_folder" // Add storageKey prop
-                />
-              </div>
-            </li>
-            <li>
-              Choose the folder for your headphones
-              <div className="controls-file-choice">
-                <FileChoice
-                  label="Destination Folder"
-                  value={destDir}
-                  onChange={async (path) => {
-                    setDestDir(path);
-                    if (path) {
-                      try {
-                        const existingFiles = await invoke<AudioFile[]>(
-                          "deep_list_files",
-                          {
-                            path,
-                          }
-                        );
-                        setExistingFileCount(existingFiles.length);
-                      } catch (error) {
-                        console.error("Failed to list destination files:", error);
+          <fieldset
+            disabled={isTransferring}
+            style={{ border: 0, padding: 0, minWidth: 0 }}
+          >
+            <ol className="controls">
+              <li>
+                Choose a folder on your computer with the audio files you want
+                to transfer.
+                <div className="controls-file-choice">
+                  <FileChoice
+                    label="Source Folder"
+                    value={sourceDir}
+                    onChange={async (path) => {
+                      setSourceDir(path);
+                      const audioFiles = await invoke<AudioFile[]>(
+                        "list_audio_files",
+                        {
+                          path,
+                        },
+                      );
+                      setFiles(audioFiles);
+                    }}
+                    storageKey="filetransfer_source_folder" // Add storageKey prop
+                  />
+                </div>
+              </li>
+              <li>
+                Choose the folder for your headphones
+                <div className="controls-file-choice">
+                  <FileChoice
+                    label="Destination Folder"
+                    value={destDir}
+                    onChange={async (path) => {
+                      setDestDir(path);
+                      if (path) {
+                        try {
+                          const existingFiles = await invoke<AudioFile[]>(
+                            "deep_list_files",
+                            {
+                              path,
+                            },
+                          );
+                          setExistingFileCount(existingFiles.length);
+                        } catch (error) {
+                          console.error(
+                            "Failed to list destination files:",
+                            error,
+                          );
+                          setExistingFileCount(0);
+                        }
+                      } else {
                         setExistingFileCount(0);
                       }
-                    } else {
-                      setExistingFileCount(0);
-                    }
-                  }}
-                  storageKey="filetransfer_dest_folder" // Add storageKey prop
-                />
-              </div>
-            </li>
-            <li>
-              Choose whether to
-              <div className="radio-group">
-                <div className="radio-option">
-                  <input
-                    type="radio"
-                    id="append"
-                    name="transferMode"
-                    value="append"
-                    checked={transferMode === "append"}
-                    onChange={(e) =>
-                      setTransferMode(e.target.value as "append" | "replace")
-                    }
+                    }}
+                    storageKey="filetransfer_dest_folder" // Add storageKey prop
                   />
-                  <label htmlFor="append">Add after existing files</label>
                 </div>
-                <div className="radio-option">
+              </li>
+              <li>
+                Choose whether to
+                <div className="radio-group">
+                  <div className="radio-option">
+                    <input
+                      type="radio"
+                      id="append"
+                      name="transferMode"
+                      value="append"
+                      checked={transferMode === "append"}
+                      onChange={(e) =>
+                        setTransferMode(e.target.value as "append" | "replace")
+                      }
+                    />
+                    <label htmlFor="append">Add after existing files</label>
+                  </div>
+                  <div className="radio-option">
+                    <input
+                      type="radio"
+                      id="replace"
+                      name="transferMode"
+                      value="replace"
+                      checked={transferMode === "replace"}
+                      onChange={(e) =>
+                        setTransferMode(e.target.value as "append" | "replace")
+                      }
+                    />
+                    <label htmlFor="replace">
+                      Delete existing files first ({existingFileCount} file
+                      {existingFileCount !== 1 ? "s" : ""} will be removed)
+                    </label>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <label>
                   <input
-                    type="radio"
-                    id="replace"
-                    name="transferMode"
-                    value="replace"
-                    checked={transferMode === "replace"}
-                    onChange={(e) =>
-                      setTransferMode(e.target.value as "append" | "replace")
-                    }
-                  />
-                  <label htmlFor="replace">
-                    Delete existing files first ({existingFileCount} file
-                    {existingFileCount !== 1 ? "s" : ""} will be removed)
-                  </label>
-                </div>
-              </div>
-            </li>
-          </ol>
+                    type="checkbox"
+                    checked={splitDuringTransfer}
+                    onChange={(e) => setSplitDuringTransfer(e.target.checked)}
+                  />{" "}
+                  Split long tracks during transfer
+                </label>
+                {splitDuringTransfer && (
+                  <div className="split-transfer-options">
+                    <label>
+                      Minutes per chunk:{" "}
+                      <input
+                        type="number"
+                        min="1"
+                        max="120"
+                        value={chunkMinutes}
+                        onChange={(e) =>
+                          setChunkMinutes(
+                            Math.min(
+                              120,
+                              Math.max(
+                                1,
+                                Math.floor(Number(e.target.value)) || 1,
+                              ),
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={cutAtSilence}
+                        onChange={(e) => setCutAtSilence(e.target.checked)}
+                      />{" "}
+                      Prefer cuts at silence (chunk lengths may vary)
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={keepChunks}
+                        onChange={(e) => setKeepChunks(e.target.checked)}
+                      />{" "}
+                      Keep split files on this computer
+                    </label>
+                    {keepChunks && (
+                      <>
+                        <FileChoice
+                          label="Save split files to"
+                          value={savePath}
+                          onChange={setSavePath}
+                          storageKey="filetransfer_split_save_folder"
+                        />
+                        <p>
+                          A new book subfolder will be created here for each
+                          transfer.
+                        </p>
+                      </>
+                    )}
+                    <p>
+                      Original files stay unchanged. Chunks are prepared before
+                      existing headset files are deleted.
+                    </p>
+                  </div>
+                )}
+              </li>
+            </ol>
+          </fieldset>
         </div>
         <div className="column">
           <div className="file-list">
@@ -239,7 +355,7 @@ function FileTransfer() {
                   if (!acc[dir]) acc[dir] = [];
                   acc[dir].push(file);
                   return acc;
-                }, {})
+                }, {}),
               ).map(([dir, dirFiles]) =>
                 dir ? (
                   <li key={dir} className="top-of-map">
@@ -293,7 +409,7 @@ function FileTransfer() {
                   </li>
                 ) : (
                   dirFiles.map((file) => <li key={file.path}>{file.name}</li>)
-                )
+                ),
               )}
             </ul>
           </div>
@@ -301,7 +417,9 @@ function FileTransfer() {
       </div>
       {isTransferring && (
         <div className="progress">
-          <p>Copying: {currentFile}</p>
+          <p>
+            {stage}: {currentFile}
+          </p>
           <p>Progress: {progress}%</p>
           <div className="progress-bar">
             <div
@@ -314,7 +432,7 @@ function FileTransfer() {
 
       <button
         onClick={handleTransfer}
-        disabled={!destDir || isTransferring}
+        disabled={!destDir || files.length === 0 || isTransferring}
         className="transfer-button"
       >
         {isTransferring ? "Transferring..." : "Transfer Files"}
