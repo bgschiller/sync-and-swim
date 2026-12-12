@@ -1,7 +1,7 @@
 use crate::{audio_segment, transfer_paths, AudioFile};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use tauri::Window;
+use tauri::{Manager, Window};
 
 #[derive(Deserialize)]
 pub struct SplitOptions {
@@ -81,9 +81,18 @@ pub async fn prepare(
     );
     let temporary = match &save {
         Some(dir) => tempfile::Builder::new().prefix(&prefix).tempdir_in(dir),
-        None => tempfile::Builder::new()
-            .prefix("sync-swim-chunks-")
-            .tempdir(),
+        None => {
+            let cache = window
+                .app_handle()
+                .path()
+                .app_cache_dir()
+                .map_err(|e| format!("Cannot locate chunk cache: {}", e))?;
+            std::fs::create_dir_all(&cache)
+                .map_err(|e| format!("Cannot create chunk cache {}: {}", cache.display(), e))?;
+            tempfile::Builder::new()
+                .prefix("sync-swim-chunks-")
+                .tempdir_in(cache)
+        }
     }
     .map_err(|e| format!("Cannot create chunk folder: {}", e))?;
     let mut output = Vec::new();
@@ -102,7 +111,7 @@ pub async fn prepare(
             safe.file_name().and_then(|s| s.to_str()),
         )
         .await
-        .map_err(|e| format!("Failed to split {}: {}", file.name, e))?;
+        .map_err(|e| format!("Failed to split {}: {:#}", file.name, e))?;
         let mut parts: Vec<_> = std::fs::read_dir(&scratch)
             .map_err(|e| e.to_string())?
             .map(|p| p.map(|p| p.path()))

@@ -8,6 +8,7 @@ use tauri::Emitter;
 use tauri_plugin_shell::ShellExt;
 mod audio_cuts;
 mod audio_segment;
+mod chunk_copy;
 mod find_ffmpeg;
 mod transfer_paths;
 mod transfer_split;
@@ -267,7 +268,7 @@ async fn split_audio_files(
             files.len(),
         )
         .await
-        .map_err(|e| format!("Failed to split {}: {}", file.name, e))?;
+        .map_err(|e| format!("Failed to split {}: {:#}", file.name, e))?;
 
         // Emit progress completion
         window

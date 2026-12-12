@@ -239,12 +239,14 @@ pub async fn segment_audio_named(
             input_filename
         );
         let dest = format!("{}/{}_part_0000.{}", output_folder, input_name, extension);
-        fs::copy(input_filename, &dest).with_context(|| {
-            format!(
-                "audio segmenting: failed to copy {} to {}",
-                input_filename, dest
-            )
-        })?;
+        crate::chunk_copy::copy_chunk(Path::new(input_filename), Path::new(&dest)).with_context(
+            || {
+                format!(
+                    "audio segmenting: failed to copy {} to {}",
+                    input_filename, dest
+                )
+            },
+        )?;
         window
             .emit(
                 "segment-progress",
