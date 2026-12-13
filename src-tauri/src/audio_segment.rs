@@ -232,21 +232,23 @@ pub async fn segment_audio_named(
 
     // If there are no split points (e.g. the file is shorter than one chunk),
     // ffmpeg's segment muxer rejects an empty `-segment_times` list. Instead,
-    // copy the file through to the destination as a single segment.
+    // copy the file through without adding a part suffix or changing its extension.
     if split_counts == 0 {
         log::info!(
             "audio segmenting: {} has no split points; copying as a single segment",
             input_filename
         );
-        let dest = format!("{}/{}_part_0000.{}", output_folder, input_name, extension);
-        crate::chunk_copy::copy_chunk(Path::new(input_filename), Path::new(&dest)).with_context(
-            || {
-                format!(
-                    "audio segmenting: failed to copy {} to {}",
-                    input_filename, dest
-                )
-            },
-        )?;
+        crate::chunk_copy::stage_unsplit(
+            Path::new(input_filename),
+            Path::new(output_folder),
+            output_path,
+        )
+        .with_context(|| {
+            format!(
+                "audio segmenting: failed to copy {} unchanged into {}",
+                input_filename, output_folder
+            )
+        })?;
         window
             .emit(
                 "segment-progress",

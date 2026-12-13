@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // Use ordinary reads/writes for cloud-backed source files. Avoid filesystem
 // copy-offload operations, which some sync/virtual filesystems cannot support.
@@ -27,9 +27,51 @@ pub fn copy_chunk(source: &Path, destination: &Path) -> io::Result<u64> {
     Ok(copied)
 }
 
+// No actual split means no new part suffix (or container extension).
+// Reprocessing an already-short part must keep the same destination name.
+pub fn stage_unsplit(source: &Path, folder: &Path, output_name: &Path) -> io::Result<PathBuf> {
+    let name = output_name
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing audio filename"))?;
+    let destination = folder.join(name);
+    copy_chunk(source, &destination)?;
+    Ok(destination)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsplit_tracks_keep_names_and_do_not_accumulate_suffixes() {
+        for name in [
+            "12 - Chapter 11_part_0006.mp3",
+            "Chapter 43.mp3",
+            "Chapter.M4A",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join(name);
+            std::fs::write(&source, b"audio unchanged").unwrap();
+            let first = dir.path().join("first");
+            let second = dir.path().join("second");
+            std::fs::create_dir(&first).unwrap();
+            std::fs::create_dir(&second).unwrap();
+            let staged = stage_unsplit(&source, &first, Path::new(name)).unwrap();
+            let repeated = stage_unsplit(&staged, &second, Path::new(name)).unwrap();
+            assert_eq!(staged.file_name().unwrap(), source.file_name().unwrap());
+            assert_eq!(repeated.file_name().unwrap(), source.file_name().unwrap());
+            assert_eq!(std::fs::read(repeated).unwrap(), b"audio unchanged");
+        }
+    }
+    #[test]
+    fn unsplit_tracks_use_the_sanitized_transfer_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Book: Chapter.mp3");
+        std::fs::write(&source, b"audio").unwrap();
+        let output = dir.path().join("output");
+        std::fs::create_dir(&output).unwrap();
+        let staged = stage_unsplit(&source, &output, Path::new("Book_ Chapter.mp3")).unwrap();
+        assert_eq!(staged.file_name().unwrap(), "Book_ Chapter.mp3");
+    }
     #[test]
     fn copies_multiple_buffers_without_changing_source() {
         let dir = tempfile::tempdir().unwrap();
