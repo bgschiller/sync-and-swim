@@ -1,11 +1,11 @@
 use crate::find_ffmpeg;
 use anyhow::{Context, Result};
+use log;
 use regex::Regex;
 use std::fs;
 use std::path::Path;
 use tauri::{Emitter, Manager, Window};
 use tauri_plugin_shell::process::CommandEvent;
-use log;
 use tauri_plugin_shell::ShellExt;
 
 #[derive(Clone, serde::Serialize)]
@@ -40,13 +40,21 @@ async fn silence_points(
     let shell = app.shell();
     let output = shell
         .command(&ffmpeg_path)
-        .args(["-i", input_filename, "-af", &silence_filter, "-f", "null", "-"])
+        .args([
+            "-i",
+            input_filename,
+            "-af",
+            &silence_filter,
+            "-f",
+            "null",
+            "-",
+        ])
         .output()
         .await
         .context("silence detection: failed to execute ffmpeg process")?;
 
-    let stderr =
-        String::from_utf8(output.stderr.clone()).context("silence detection: ffmpeg output was not valid UTF-8")?;
+    let stderr = String::from_utf8(output.stderr.clone())
+        .context("silence detection: ffmpeg output was not valid UTF-8")?;
 
     if !output.status.success() {
         log::error!("silence detection: ffmpeg failed with stderr:\n{}", stderr);
@@ -63,9 +71,10 @@ async fn silence_points(
     for line in stderr.lines() {
         if let Some(start) = line.find("silence_start:") {
             let start = line[start + 14..].trim();
-            let start = start
-                .parse::<f64>()
-                .context(format!("silence detection: failed to parse split point from line: {}", line))?;
+            let start = start.parse::<f64>().context(format!(
+                "silence detection: failed to parse split point from line: {}",
+                line
+            ))?;
             silences.push(start);
         }
     }
@@ -91,22 +100,20 @@ async fn audio_file_duration(app: &tauri::AppHandle, input_filename: &str) -> Re
     );
 
     let shell = app.shell();
-    let output = tauri::async_runtime::block_on(async move {
-        shell
-            .command(&ffprobe_path)
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                input_filename,
-            ])
-            .output()
-            .await
-            .context("duration check: failed to execute ffprobe")
-    })?;
+    let output = shell
+        .command(&ffprobe_path)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            input_filename,
+        ])
+        .output()
+        .await
+        .context("duration check: failed to execute ffprobe")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -117,8 +124,8 @@ async fn audio_file_duration(app: &tauri::AppHandle, input_filename: &str) -> Re
         ));
     }
 
-    let duration =
-        String::from_utf8(output.stdout.clone()).context("duration check: failed to parse ffprobe output")?;
+    let duration = String::from_utf8(output.stdout.clone())
+        .context("duration check: failed to parse ffprobe output")?;
     let duration = duration
         .trim()
         .parse::<f64>()
@@ -126,46 +133,6 @@ async fn audio_file_duration(app: &tauri::AppHandle, input_filename: &str) -> Re
 
     log::info!("duration check: file duration is {}s", duration);
     Ok(duration)
-}
-
-fn split_at_silences(silences: Vec<f64>, segment_time: i32) -> Vec<f64> {
-    let mut split_points: Vec<f64> = Vec::new();
-    let mut last_split = 0.0;
-    let mut last_split_ix: i64 = -1;
-    let mut idx = 0;
-    while idx < silences.len() {
-        let this_stretch = silences[idx] - last_split;
-        if this_stretch > segment_time as f64 {
-            if idx as i64 - 1 != last_split_ix {
-                last_split_ix = (idx - 1) as i64;
-                last_split = silences[last_split_ix as usize];
-                split_points.push(last_split);
-            } else {
-                last_split += segment_time as f64;
-                split_points.push(last_split);
-            }
-        } else {
-            idx += 1;
-        }
-    }
-    split_points
-}
-
-#[test]
-fn test_split_at_silences_splits_early_if_necessary() {
-    //                          |            |            |
-    let silences = vec![80.0, 90.0, 110.0, 180.0, 200.0, 250.0, 310.0];
-    let segment_time = 100;
-    let split_points = split_at_silences(silences, segment_time);
-    assert_eq!(split_points, vec![90.0, 180.0, 250.0]);
-}
-
-#[test]
-fn test_split_at_silences_splits_at_segment_time_if_no_silence_for_long_enough() {
-    let silences = vec![120.0, 350.0];
-    let segment_time = 100;
-    let split_points = split_at_silences(silences, segment_time);
-    assert_eq!(split_points, vec![100.0, 120.0, 220.0, 320.0]);
 }
 
 async fn split_points(
@@ -180,19 +147,17 @@ async fn split_points(
         segment_time,
         cut_at_silence
     );
-    if cut_at_silence {
-        let silences = silence_points(app, input_filename, 1.0).await?;
-        Ok(split_at_silences(silences, segment_time))
+    let duration = audio_file_duration(app, input_filename).await?;
+    let silences = if cut_at_silence {
+        silence_points(app, input_filename, 1.0).await?
     } else {
-        let duration = audio_file_duration(app, input_filename).await?;
-
-        let num_segments = (duration / segment_time as f64).ceil() as i32;
-        let split_points = (1..num_segments)
-            .map(|i| i as f64 * segment_time as f64)
-            .collect();
-
-        Ok(split_points)
-    }
+        Vec::new()
+    };
+    Ok(crate::audio_cuts::cut_points(
+        &silences,
+        duration,
+        segment_time,
+    ))
 }
 
 pub async fn segment_audio(
@@ -204,18 +169,56 @@ pub async fn segment_audio(
     index: usize,
     total: usize,
 ) -> Result<()> {
+    segment_audio_named(
+        input_filename,
+        output_folder,
+        segment_time,
+        cut_at_silence,
+        window,
+        index,
+        total,
+        None,
+    )
+    .await
+}
+
+pub async fn segment_audio_named(
+    input_filename: &str,
+    output_folder: &str,
+    segment_time: i32,
+    cut_at_silence: bool,
+    window: &Window,
+    index: usize,
+    total: usize,
+    output_name: Option<&str>,
+) -> Result<()> {
     let app = window.app_handle();
     // Ensure output directory exists
     fs::create_dir_all(output_folder)?;
 
     // Get input filename without path and extension
-    let input_name = Path::new(input_filename)
+    let output_path = Path::new(output_name.unwrap_or(input_filename));
+    let input_name = output_path
         .file_stem()
         .and_then(|s| s.to_str())
         .context("Invalid input filename")?;
 
-    // Create output pattern
-    let output_pattern = format!("{}/{}_part_%04d.mp3", output_folder, input_name);
+    // Transfer chunks retain the source container for stream-copy compatibility.
+    let extension = if output_name.is_some() {
+        output_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .context("Missing extension")?
+    } else {
+        "mp3"
+    };
+    // Escape literal percent signs in filenames for ffmpeg's sequence pattern.
+    let escaped_folder = output_folder.replace('%', "%%");
+    let escaped_name = input_name.replace('%', "%%");
+    let output_pattern = format!(
+        "{}/{}_part_%04d.{}",
+        escaped_folder, escaped_name, extension
+    );
 
     // Get just the filename for progress reporting
     let file_name = Path::new(input_filename)
@@ -229,17 +232,21 @@ pub async fn segment_audio(
 
     // If there are no split points (e.g. the file is shorter than one chunk),
     // ffmpeg's segment muxer rejects an empty `-segment_times` list. Instead,
-    // copy the file through to the destination as a single segment.
+    // copy the file through without adding a part suffix or changing its extension.
     if split_counts == 0 {
         log::info!(
             "audio segmenting: {} has no split points; copying as a single segment",
             input_filename
         );
-        let dest = format!("{}/{}_part_0000.mp3", output_folder, input_name);
-        fs::copy(input_filename, &dest).with_context(|| {
+        crate::chunk_copy::stage_unsplit(
+            Path::new(input_filename),
+            Path::new(output_folder),
+            output_path,
+        )
+        .with_context(|| {
             format!(
-                "audio segmenting: failed to copy {} to {}",
-                input_filename, dest
+                "audio segmenting: failed to copy {} unchanged into {}",
+                input_filename, output_folder
             )
         })?;
         window
@@ -280,8 +287,11 @@ pub async fn segment_audio(
     let (mut events, _cmd) = shell
         .command(&ffmpeg_path)
         .args([
+            "-nostdin",
             "-i",
             input_filename,
+            "-map",
+            "0:a:0",
             "-f",
             "segment",
             "-segment_times",
@@ -309,6 +319,7 @@ pub async fn segment_audio(
     let win = window.clone();
     let fname = file_name.clone();
     let mut stderr_lines: Vec<String> = Vec::new();
+    let mut succeeded = false;
     // Process events from the command
     while let Some(event) = events.recv().await {
         match event {
@@ -371,7 +382,10 @@ pub async fn segment_audio(
                         stderr_output
                     ));
                 }
-                log::info!("audio segmenting: ffmpeg completed successfully for {}", fname);
+                log::info!(
+                    "audio segmenting: ffmpeg completed successfully for {}",
+                    fname
+                );
                 win.emit(
                     "segment-progress",
                     SegmentProgress {
@@ -384,11 +398,14 @@ pub async fn segment_audio(
                 )
                 .context("Failed to emit progress")?;
 
+                succeeded = true;
                 break;
             }
             _ => {}
         }
     }
+
+    anyhow::ensure!(succeeded, "FFmpeg ended without a successful exit status");
 
     // Emit completion
     window

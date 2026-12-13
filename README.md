@@ -65,6 +65,12 @@ You can optionally have the app delete the files from the destination before cop
 
 During transfer, characters that the headphones' FAT filesystem cannot accept (such as `:` in audiobook titles) are replaced with `_` in copied file and folder names. Trailing spaces and dots are removed, and reserved device names are prefixed with `_`. Source files are unchanged. If two selected files would have the same destination name, the transfer stops before copying or deleting anything so you can rename them first.
 
+### Split while transferring
+
+In **Load music**, enable **Split long tracks during transfer** and choose the minutes per chunk (default: 5). **Prefer cuts at silence** looks for a pause shortly before each cut; tracks without pauses are still split at the requested interval. FFmpeg and ffprobe must be installed.
+
+Enable **Keep split files on this computer** and choose a save folder to retain the chunks in a new book subfolder for each run. Otherwise, temporary chunks are cleaned up after the transfer or an error. Original audio is unchanged. Tracks that do not need splitting keep their filenames and extensions, so already-split tracks do not gain another part suffix. All chunks are prepared and their names checked before replace mode deletes any audio on the headphones. If copying fails after preparation, saved chunks remain available.
+
 ### Cut audio files
 
 ![Split audio screen](./images/split-audio.png)

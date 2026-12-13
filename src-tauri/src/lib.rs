@@ -6,9 +6,12 @@ use std::fs::remove_file;
 use std::path::PathBuf;
 use tauri::Emitter;
 use tauri_plugin_shell::ShellExt;
+mod audio_cuts;
 mod audio_segment;
+mod chunk_copy;
 mod find_ffmpeg;
 mod transfer_paths;
+mod transfer_split;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AudioFile {
@@ -71,10 +74,7 @@ mod tests {
 
     #[test]
     fn visit_dirs_lists_only_audio_files_and_skips_hidden_entries() {
-        let base = std::env::temp_dir().join(format!(
-            "sync_and_swim_test_{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir().join(format!("sync_and_swim_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         fs::create_dir_all(base.join(".Spotlight-V100")).unwrap();
@@ -89,7 +89,10 @@ mod tests {
         let mut names: Vec<String> = result.iter().map(|f| f.name.clone()).collect();
         names.sort();
 
-        assert_eq!(names, vec!["book.mp3".to_string(), "chapter.m4b".to_string()]);
+        assert_eq!(
+            names,
+            vec!["book.mp3".to_string(), "chapter.m4b".to_string()]
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -265,7 +268,7 @@ async fn split_audio_files(
             files.len(),
         )
         .await
-        .map_err(|e| format!("Failed to split {}: {}", file.name, e))?;
+        .map_err(|e| format!("Failed to split {}: {:#}", file.name, e))?;
 
         // Emit progress completion
         window
@@ -288,9 +291,16 @@ async fn copy_files(
     files: Vec<AudioFile>,
     dest_path: &str,
     mode: &str,
+    split_options: Option<transfer_split::SplitOptions>,
     window: tauri::Window,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let dest_dir = PathBuf::from(dest_path);
+    let prepared = if let Some(options) = split_options {
+        Some(transfer_split::prepare(&files, &dest_dir, options, &window).await?)
+    } else {
+        None
+    };
+    let files = prepared.as_ref().map(|p| p.files.clone()).unwrap_or(files);
     let names: Vec<_> = files
         .iter()
         .map(|file| (file.relative_path.as_str(), file.name.as_str()))
@@ -357,7 +367,7 @@ async fn copy_files(
             )
             .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(prepared.and_then(|p| p.saved_path))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
